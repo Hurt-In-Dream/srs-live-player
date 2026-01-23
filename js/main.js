@@ -158,13 +158,21 @@ const UI = {
 
         if (isOnline) {
             indicator.classList.remove('offline');
+            indicator.classList.add('online');
+
             text.textContent = '直播中';
+
             pushStatus.textContent = '在线';
+            pushStatus.classList.remove('offline');
             pushStatus.classList.add('online');
         } else {
+            indicator.classList.remove('online');
             indicator.classList.add('offline');
+
             text.textContent = '未开播';
+
             pushStatus.textContent = '离线';
+            pushStatus.classList.remove('online');
             pushStatus.classList.add('offline');
         }
     },
@@ -500,87 +508,86 @@ const Player = {
 };
 
 // ==========================================
-// 心跳管理模块 (Cloudflare Worker)
+// WebSocket 管理模块 (实时在线人数)
 // ==========================================
-const HeartbeatManager = {
-    // 【重要】部署 Worker 后，将此 URL 替换为你自己的 Worker URL
-    // 例如: 'https://srs-viewer-counter.your-name.workers.dev'
-    WORKER_URL: 'https://count.277891.xyz',
+const WebSocketManager = {
+    // WebSocket 地址 (生产环境请改为 wss://livecdn.277891.xyz/ws)
+    WS_URL: 'wss://livecdn.277891.xyz/ws',
 
-    HEARTBEAT_INTERVAL: 10000, // 10秒发送一次
-    clientId: null,
-    timer: null,
-    onlineCount: -1, // -1 表示未启用或获取失败
+    ws: null,
+    reconnectTimer: null,
+    onlineCount: -1,
 
     init() {
-        // 生成或读取唯一 Client ID
-        let id = localStorage.getItem('srs-client-id');
-        if (!id) {
-            id = 'client-' + Math.random().toString(36).substr(2, 9) + '-' + Date.now();
-            localStorage.setItem('srs-client-id', id);
+        this.connect();
+
+        // 页面可见性变化时检查连接
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                this.checkConnection();
+            }
+        });
+    },
+
+    connect() {
+        if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+            return;
         }
-        this.clientId = id;
-
-        // 如果配置了 URL，立即启动
-        if (this.isValidUrl()) {
-            this.start();
-        }
-    },
-
-    isValidUrl() {
-        return this.WORKER_URL && this.WORKER_URL.startsWith('http');
-    },
-
-    start() {
-        this.stop();
-        this.sendHeartbeat();
-        this.timer = setInterval(() => this.sendHeartbeat(), this.HEARTBEAT_INTERVAL);
-
-        // 页面关闭时发送离开请求
-        window.addEventListener('beforeunload', () => this.leave());
-    },
-
-    stop() {
-        if (this.timer) {
-            clearInterval(this.timer);
-            this.timer = null;
-        }
-        this.leave();
-    },
-
-    async sendHeartbeat() {
-        if (!this.isValidUrl()) return;
 
         try {
-            const response = await fetch(`${this.WORKER_URL}/heartbeat`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    clientId: this.clientId,
-                    room: CONFIG.streamName
-                })
-            });
-            const data = await response.json();
-            if (data.success) {
-                this.onlineCount = data.count;
-                // 立即更新 UI
-                UI.updateViewerCount(this.onlineCount);
-            }
+            this.ws = new WebSocket(this.WS_URL);
+
+            this.ws.onopen = () => {
+                Logger.info('WebSocket 已连接');
+                this.stopReconnect();
+            };
+
+            this.ws.onmessage = (event) => {
+                try {
+                    const data = JSON.parse(event.data);
+                    if (data.type === 'count') {
+                        this.onlineCount = data.count;
+                        UI.updateViewerCount(this.onlineCount);
+                    }
+                } catch (e) {
+                    console.warn('WebSocket message error:', e);
+                }
+            };
+
+            this.ws.onclose = () => {
+                // Logger.warn('WebSocket 已断开');
+                this.scheduleReconnect();
+            };
+
+            this.ws.onerror = (error) => {
+                // Logger.error('WebSocket 错误');
+            };
+
         } catch (e) {
-            console.warn('Heartbeat failed:', e);
+            console.error('WebSocket init failed:', e);
+            this.scheduleReconnect();
         }
     },
 
-    leave() {
-        if (!this.isValidUrl()) return;
+    checkConnection() {
+        if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
+            this.connect();
+        }
+    },
 
-        const data = JSON.stringify({
-            clientId: this.clientId,
-            room: CONFIG.streamName
-        });
-        // 使用 sendBeacon 保证页面卸载时能发出请求
-        const blob = new Blob([data], { type: 'application/json' });
-        navigator.sendBeacon(`${this.WORKER_URL}/leave`, blob);
+    scheduleReconnect() {
+        if (this.reconnectTimer) return;
+        this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            this.connect();
+        }, 5000);
+    },
+
+    stopReconnect() {
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
     }
 };
 
@@ -592,8 +599,8 @@ const App = {
         // 加载保存的节点选择
         NodeManager.loadSavedNode();
 
-        // 初始化心跳管理
-        HeartbeatManager.init();
+        // 初始化 WebSocket
+        WebSocketManager.init();
 
         Logger.success('SRS 直播播放器启动');
         const node = CONFIG.getCurrentNode();
@@ -629,9 +636,9 @@ const App = {
 
         UI.updateStreamStatus(info.isStreaming);
 
-        // 如果心跳服务可用，使用心跳服务的统计；否则使用 SRS 的统计
-        if (HeartbeatManager.onlineCount >= 0) {
-            UI.updateViewerCount(HeartbeatManager.onlineCount);
+        // 如果 WebSocket 可用，使用 WebSocket 的统计；否则使用 SRS 的统计
+        if (WebSocketManager.onlineCount >= 0) {
+            UI.updateViewerCount(WebSocketManager.onlineCount);
         } else {
             UI.updateViewerCount(info.viewerCount);
         }
