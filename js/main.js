@@ -10,12 +10,14 @@ const NODES = [
     {
         id: 'edgeone',
         name: 'EdgeOne 加速',
-        streamUrl: 'https://livecdn.277891.xyz/live/livestream.flv'
+        streamUrl: 'https://livecdn.277891.xyz/live/livestream.flv',
+        hlsUrl: 'https://livecdn.277891.xyz/live/livestream.m3u8'
     },
     {
         id: 'origin',
         name: '源站直连',
-        streamUrl: 'https://live.277891.xyz:8088/live/livestream.flv'
+        streamUrl: 'https://live.277891.xyz:8088/live/livestream.flv',
+        hlsUrl: 'https://live.277891.xyz:8088/live/livestream.m3u8'
     }
 ];
 
@@ -360,58 +362,90 @@ const API = {
 // ==========================================
 const Player = {
     start() {
-        if (!mpegts.isSupported()) {
-            Logger.error('浏览器不支持 mpegts.js');
+        this.destroy();
+        const node = CONFIG.getCurrentNode();
+
+        // 1. 优先尝试使用 mpegts.js 播放 FLV (低延迟)
+        if (mpegts.isSupported()) {
+            const streamUrl = node.streamUrl;
+            Logger.info(`正在连接 [${node.name}]: ${streamUrl}`);
+
+            state.player = mpegts.createPlayer({
+                type: 'flv',
+                url: streamUrl,
+                isLive: true,
+                hasAudio: true,
+                hasVideo: true
+            }, {
+                enableWorker: true,
+                enableStashBuffer: false,
+                stashInitialSize: 128,
+                liveBufferLatencyChasing: true,
+                liveBufferLatencyMaxLatency: 1.5,
+                liveBufferLatencyMinRemain: 0.3
+            });
+
+            state.player.attachMediaElement(DOM.videoPlayer);
+            state.player.load();
+
+            state.player.on(mpegts.Events.ERROR, (type, detail, info) => {
+                this.onError(type, detail, info);
+            });
+
+            state.player.on(mpegts.Events.LOADING_COMPLETE, () => {
+                Logger.warn('流加载完成（可能已断开）');
+            });
+
+            state.player.play().catch(e => {
+                Logger.warn('自动播放被阻止，请手动点击播放');
+                UI.setOverlay(true, '点击播放');
+                DOM.videoPlayer.onclick = () => {
+                    state.player.play();
+                    DOM.videoPlayer.onclick = null;
+                };
+            });
+
+            // 2. 如果不支持 mpegts.js (如 iOS Safari)，尝试原生播放 HLS
+        } else if (DOM.videoPlayer.canPlayType('application/vnd.apple.mpegurl')) {
+            const hlsUrl = node.hlsUrl;
+            Logger.info(`检测到 iOS/Safari，使用 HLS 播放: ${hlsUrl}`);
+
+            DOM.videoPlayer.src = hlsUrl;
+            DOM.videoPlayer.load();
+
+            // HLS 错误处理
+            DOM.videoPlayer.onerror = () => {
+                Logger.error('HLS 播放失败');
+                if (state.isStreaming) {
+                    NodeManager.onConnectionFail();
+                    this.scheduleReconnect();
+                }
+            };
+
+            DOM.videoPlayer.play().catch(e => {
+                Logger.warn('自动播放被阻止，请手动点击播放');
+                UI.setOverlay(true, '点击播放');
+            });
+
+        } else {
+            Logger.error('您的浏览器不支持 FLV 或 HLS 播放');
             UI.setOverlay(true, '浏览器不支持此播放器');
             return;
         }
 
-        this.destroy();
-
-        const streamUrl = CONFIG.getStreamUrl();
-        const node = CONFIG.getCurrentNode();
-        Logger.info(`正在连接 [${node.name}]: ${streamUrl}`);
-
-        state.player = mpegts.createPlayer({
-            type: 'flv',
-            url: streamUrl,
-            isLive: true,
-            hasAudio: true,
-            hasVideo: true
-        }, {
-            enableWorker: true,
-            enableStashBuffer: false,
-            stashInitialSize: 128,
-            liveBufferLatencyChasing: true,
-            liveBufferLatencyMaxLatency: 1.5,
-            liveBufferLatencyMinRemain: 0.3
-        });
-
-        state.player.attachMediaElement(DOM.videoPlayer);
-        state.player.load();
-
-        state.player.on(mpegts.Events.ERROR, (type, detail, info) => {
-            this.onError(type, detail, info);
-        });
-
-        state.player.on(mpegts.Events.LOADING_COMPLETE, () => {
-            Logger.warn('流加载完成（可能已断开）');
-        });
-
-        DOM.videoPlayer.addEventListener('playing', () => {
+        // 通用事件监听
+        DOM.videoPlayer.onplaying = () => {
             UI.setOverlay(false);
             NodeManager.onConnectionSuccess();
             state.hasLoggedWaiting = false;
-        });
+        };
 
-        DOM.videoPlayer.addEventListener('waiting', () => {
+        DOM.videoPlayer.onwaiting = () => {
             if (!state.hasLoggedWaiting) {
                 Logger.info('视频缓冲中...');
                 state.hasLoggedWaiting = true;
             }
-        });
-
-        state.player.play().catch(() => { });
+        };
     },
 
     onError(type, detail, info) {
