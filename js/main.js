@@ -171,14 +171,10 @@ const UI = {
     },
 
     updateStreamInfo(info) {
-        DOM.pushBitrate.textContent = Utils.formatBitrate(info.pushBitrate);
-        DOM.playBitrate.textContent = Utils.formatBitrate(info.playBitrate);
         DOM.streamDuration.textContent = Utils.formatDuration(info.duration);
     },
 
     resetStreamInfo() {
-        DOM.pushBitrate.textContent = '-';
-        DOM.playBitrate.textContent = '-';
         DOM.streamDuration.textContent = '-';
     },
 
