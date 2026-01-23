@@ -61,8 +61,7 @@ const DOM = {
     get onlineViewers() { return document.getElementById('onlineViewers'); },
     get streamDuration() { return document.getElementById('streamDuration'); },
     get logContent() { return document.getElementById('logContent'); },
-    get videoOverlay() { return document.getElementById('videoOverlay'); },
-    get overlayText() { return document.getElementById('overlayText'); },
+
     get nodeSelector() { return document.getElementById('nodeSelector'); },
     get currentNodeName() { return document.getElementById('currentNodeName'); },
     get theaterModeBtn() { return document.getElementById('theaterModeBtn'); },
@@ -132,11 +131,6 @@ const Utils = {
 // UI 更新模块
 // ==========================================
 const UI = {
-    setOverlay(show, text = '') {
-        DOM.videoOverlay.style.display = show ? 'flex' : 'none';
-        if (text) DOM.overlayText.textContent = text;
-    },
-
     updateStreamStatus(isOnline) {
         const indicator = DOM.statusIndicator;
         const text = DOM.statusText;
@@ -254,7 +248,6 @@ const NodeManager = {
 
         // 如果正在直播，显示切换提示并重新连接
         if (state.isStreaming && state.player) {
-            UI.setOverlay(true, `正在切换到 ${newNode.name}...`);
             Player.start();
         }
     },
@@ -315,18 +308,13 @@ const Player = {
 
             DOM.videoPlayer.play().catch(e => {
                 Logger.warn('自动播放被阻止，请手动点击播放');
-                UI.setOverlay(true, '点击播放');
                 // 添加点击事件以触发播放
                 const playHandler = () => {
                     DOM.videoPlayer.play();
                     DOM.videoPlayer.removeEventListener('click', playHandler);
-                    const overlay = document.getElementById('videoOverlay');
-                    if (overlay) overlay.onclick = null;
                 };
 
                 DOM.videoPlayer.addEventListener('click', playHandler);
-                const overlay = document.getElementById('videoOverlay');
-                if (overlay) overlay.onclick = playHandler;
             });
 
             // 2. 如果不支持 HLS (如 PC Chrome)，使用 mpegts.js 播放 FLV
@@ -362,29 +350,23 @@ const Player = {
 
             state.player.play().catch(e => {
                 Logger.warn('自动播放被阻止，请手动点击播放');
-                UI.setOverlay(true, '点击播放');
 
                 const playHandler = () => {
                     state.player.play();
                     DOM.videoPlayer.removeEventListener('click', playHandler);
-                    const overlay = document.getElementById('videoOverlay');
-                    if (overlay) overlay.onclick = null;
                 };
 
                 DOM.videoPlayer.addEventListener('click', playHandler);
-                const overlay = document.getElementById('videoOverlay');
-                if (overlay) overlay.onclick = playHandler;
             });
 
         } else {
             Logger.error('您的浏览器不支持 HLS 或 FLV 播放');
-            UI.setOverlay(true, '浏览器不支持此播放器');
             return;
         }
 
         // 通用事件监听
         DOM.videoPlayer.onplaying = () => {
-            UI.setOverlay(false);
+
             NodeManager.onConnectionSuccess();
             state.hasLoggedWaiting = false;
         };
@@ -517,7 +499,6 @@ const WebSocketManager = {
         } else if (!data.isStreaming && wasStreaming) {
             Logger.warn('推流已停止');
             Player.destroy();
-            UI.setOverlay(true, '直播已结束');
         }
     },
 
@@ -629,7 +610,7 @@ const ThemeManager = {
 // ==========================================
 // 应用主模块
 // ==========================================
-const APP_VERSION = '1.0.3';
+const APP_VERSION = '1.0.6';
 
 const App = {
     init() {
@@ -647,7 +628,7 @@ const App = {
         Logger.info(`当前节点: ${node.name}`);
         Logger.info(`视频源: ${node.streamUrl}`);
 
-        UI.setOverlay(true, '等待直播开始...');
+
         UI.updateStreamStatus(false);
         UI.updateViewerCount(0);
         UI.resetStreamInfo();
