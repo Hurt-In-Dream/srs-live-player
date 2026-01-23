@@ -91,18 +91,28 @@ async function pollSRS() {
 
             if (publisher) {
                 currentStreamInfo.isStreaming = true;
+
+                // 获取推流码率 (优先使用 kbps 字段，如果没有则用 recv_bytes_rate 计算)
+                let pushBitrate = 0;
+                if (publisher.kbps) {
+                    pushBitrate = publisher.kbps * 1000;
+                } else if (publisher.recv_bytes_rate) {
+                    pushBitrate = publisher.recv_bytes_rate * 8;
+                }
+
                 currentStreamInfo.streamInfo = {
-                    // 使用 recv_bytes_rate (服务器接收到的推流数据量)
-                    pushBitrate: publisher.recv_bytes_rate ? publisher.recv_bytes_rate * 8 : 0,
+                    pushBitrate: pushBitrate,
                     duration: publisher.alive || 0
                 };
 
-                // 计算播放码率 (仅统计 FLV 客户端)
+                // 计算播放码率
+                // 如果有 FLV 客户端，计算平均码率
                 if (players.length > 0) {
                     const totalRecvRate = players.reduce((sum, p) => sum + (p.recv_bytes_rate || 0), 0);
                     currentStreamInfo.streamInfo.playBitrate = totalRecvRate * 8 / players.length;
                 } else {
-                    currentStreamInfo.streamInfo.playBitrate = 0;
+                    // 如果没有 FLV 客户端 (说明全是 HLS)，则播放码率 ≈ 推流码率
+                    currentStreamInfo.streamInfo.playBitrate = pushBitrate;
                 }
             } else {
                 currentStreamInfo.isStreaming = false;
@@ -112,7 +122,7 @@ async function pollSRS() {
         }
     } catch (error) {
         console.error('SRS API Poll Error:', error.message);
-        // 出错时不更新 isStreaming，防止闪烁，或者可以设置为 false
+        // 出错时不更新 isStreaming，防止闪烁
     }
 
     // 每次轮询后广播一次
