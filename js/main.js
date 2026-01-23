@@ -629,15 +629,20 @@ const ThemeManager = {
 // ==========================================
 // 应用主模块
 // ==========================================
+const APP_VERSION = '1.0.3';
+
 const App = {
     init() {
+        // 版本检查与缓存清理
+        this.checkVersion();
+
         // 加载保存的节点选择
         NodeManager.loadSavedNode();
 
         // 初始化 WebSocket
         WebSocketManager.init();
 
-        Logger.success('SRS 直播播放器启动');
+        Logger.success(`SRS 直播播放器启动 v${APP_VERSION}`);
         const node = CONFIG.getCurrentNode();
         Logger.info(`当前节点: ${node.name}`);
         Logger.info(`视频源: ${node.streamUrl}`);
@@ -647,6 +652,22 @@ const App = {
         UI.updateViewerCount(0);
         UI.resetStreamInfo();
         UI.initNodeSelector();
+    },
+
+    checkVersion() {
+        const savedVersion = localStorage.getItem('app_version');
+        if (savedVersion !== APP_VERSION) {
+            console.log(`Version mismatch: ${savedVersion} -> ${APP_VERSION}. Clearing cache...`);
+            // 清除所有本地存储
+            localStorage.clear();
+            // 保存新版本号
+            localStorage.setItem('app_version', APP_VERSION);
+            // 强制刷新页面以确保所有资源都是最新的
+            // 注意：reload(true) 在某些现代浏览器中可能已被废弃，但仍值得一试
+            // 或者依靠 index.html 中的 meta 标签和 query param
+            // 这里我们只做一次刷新，避免死循环（因为已经写入了新版本号）
+            window.location.reload(true);
+        }
     }
 };
 
