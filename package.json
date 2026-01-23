@@ -1,12 +1,13 @@
 {
   "name": "srs-viewer-counter",
-  "version": "1.0.0",
-  "description": "WebSocket server for SRS live player viewer counting",
+  "version": "1.0.1",
+  "description": "WebSocket server for SRS live player viewer counting and stream info broadcasting",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
-    "ws": "^8.16.0"
+    "ws": "^8.16.0",
+    "axios": "^1.6.0"
   }
 }

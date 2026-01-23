@@ -1,23 +1,44 @@
 /**
- * SRS 直播播放器 - WebSocket 在线人数统计服务
- * 功能：实时统计在线人数，毫秒级延迟
+ * SRS 直播播放器 - WebSocket 服务端
+ * 功能：
+ * 1. 实时统计在线人数 (WebSocket 连接数)
+ * 2. 轮询 SRS API 获取流状态 (代替前端轮询，减轻服务器压力)
+ * 3. 广播数据给所有客户端
  */
 
 const WebSocket = require('ws');
 const http = require('http');
+const axios = require('axios');
 
 // 配置
 const PORT = 3000;
-const HEARTBEAT_INTERVAL = 30000; // 30秒心跳检测
+const SRS_API_URL = 'http://127.0.0.1:1985/api/v1/clients/'; // SRS 内部 API 地址
+const STREAM_NAME = 'livestream'; // 流名称
+const POLL_INTERVAL = 3000; // SRS API 轮询间隔 (3秒)
+const HEARTBEAT_INTERVAL = 30000; // WebSocket 心跳间隔
 
-// 创建 HTTP 服务（用于健康检查或简单的 HTTP API）
+// 缓存最新的流信息
+let currentStreamInfo = {
+    isStreaming: false,
+    viewerCount: 0, // SRS 统计的观众数 (仅作参考)
+    streamInfo: {
+        pushBitrate: 0,
+        playBitrate: 0,
+        duration: 0
+    }
+};
+
+// 创建 HTTP 服务
 const server = http.createServer((req, res) => {
     if (req.url === '/count') {
         res.writeHead(200, {
             'Content-Type': 'application/json',
             'Access-Control-Allow-Origin': '*'
         });
-        res.end(JSON.stringify({ count: wss.clients.size }));
+        res.end(JSON.stringify({
+            wsCount: wss.clients.size,
+            srsInfo: currentStreamInfo
+        }));
     } else {
         res.writeHead(200);
         res.end('WebSocket Server is running');
@@ -27,37 +48,105 @@ const server = http.createServer((req, res) => {
 // 创建 WebSocket 服务
 const wss = new WebSocket.Server({ server });
 
-// 广播在线人数
-function broadcastCount() {
-    const count = wss.clients.size;
-    const message = JSON.stringify({ type: 'count', count });
+// 广播数据给所有客户端
+function broadcast() {
+    const data = JSON.stringify({
+        type: 'update',
+        data: {
+            onlineCount: wss.clients.size, // 实时在线人数 (WebSocket 连接数)
+            ...currentStreamInfo // 合并流信息
+        }
+    });
 
     wss.clients.forEach(client => {
         if (client.readyState === WebSocket.OPEN) {
-            client.send(message);
+            client.send(data);
         }
     });
 }
 
+// 轮询 SRS API
+async function pollSRS() {
+    try {
+        const response = await axios.get(SRS_API_URL, { timeout: 2000 });
+        const data = response.data;
+
+        if (!data || !data.clients) {
+            currentStreamInfo.isStreaming = false;
+        } else {
+            const clients = data.clients;
+            let publisher = null;
+            let players = [];
+
+            for (const client of clients) {
+                const url = client.url || '';
+                if (url.includes(STREAM_NAME)) {
+                    if (client.publish) {
+                        publisher = client;
+                    } else {
+                        players.push(client);
+                    }
+                }
+            }
+
+            if (publisher) {
+                currentStreamInfo.isStreaming = true;
+                currentStreamInfo.streamInfo = {
+                    // 使用 recv_bytes_rate (服务器接收到的推流数据量)
+                    pushBitrate: publisher.recv_bytes_rate ? publisher.recv_bytes_rate * 8 : 0,
+                    duration: publisher.alive || 0
+                };
+
+                // 计算播放码率 (仅统计 FLV 客户端)
+                if (players.length > 0) {
+                    const totalRecvRate = players.reduce((sum, p) => sum + (p.recv_bytes_rate || 0), 0);
+                    currentStreamInfo.streamInfo.playBitrate = totalRecvRate * 8 / players.length;
+                } else {
+                    currentStreamInfo.streamInfo.playBitrate = 0;
+                }
+            } else {
+                currentStreamInfo.isStreaming = false;
+            }
+
+            currentStreamInfo.viewerCount = players.length;
+        }
+    } catch (error) {
+        console.error('SRS API Poll Error:', error.message);
+        // 出错时不更新 isStreaming，防止闪烁，或者可以设置为 false
+    }
+
+    // 每次轮询后广播一次
+    broadcast();
+}
+
+// 启动轮询
+setInterval(pollSRS, POLL_INTERVAL);
+
+// WebSocket 连接处理
 wss.on('connection', (ws, req) => {
-    // 获取客户端 IP（可选，用于日志）
     const ip = req.socket.remoteAddress;
-    console.log(`Client connected: ${ip}, Total: ${wss.clients.size}`);
+    // console.log(`Client connected: ${ip}, Total: ${wss.clients.size}`);
 
-    // 立即发送当前人数
-    ws.send(JSON.stringify({ type: 'count', count: wss.clients.size }));
+    // 连接成功后立即发送一次当前状态
+    ws.send(JSON.stringify({
+        type: 'update',
+        data: {
+            onlineCount: wss.clients.size,
+            ...currentStreamInfo
+        }
+    }));
 
-    // 广播给其他人
-    broadcastCount();
+    // 触发一次广播 (因为人数变了)
+    broadcast();
 
     // 心跳检测
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
 
     ws.on('close', () => {
-        console.log(`Client disconnected, Total: ${wss.clients.size - 1}`); // size 还没减
+        // console.log(`Client disconnected, Total: ${wss.clients.size - 1}`);
         // 稍微延迟一下广播，确保 size 更新
-        setTimeout(broadcastCount, 100);
+        setTimeout(broadcast, 100);
     });
 
     ws.on('error', (err) => {
@@ -82,4 +171,5 @@ wss.on('close', () => {
 // 启动服务
 server.listen(PORT, () => {
     console.log(`WebSocket Server running on port ${PORT}`);
+    console.log(`Polling SRS API at ${SRS_API_URL}`);
 });

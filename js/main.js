@@ -1,6 +1,6 @@
 ﻿/**
  * SRS 直播播放器 - 业务逻辑
- * 功能：FLV 视频播放、推流状态检测、在线人数统计、多节点切换
+ * 功能：FLV/HLS 视频播放、WebSocket 实时状态同步、多节点切换
  */
 
 // ==========================================
@@ -25,14 +25,8 @@ const NODES = [
 // 配置项
 // ==========================================
 const CONFIG = {
-    // API 地址固定使用 EdgeOne CDN
-    apiUrl: 'https://livecdn.277891.xyz/api/v1/clients/',
-
     // 直播流名称
     streamName: 'livestream',
-
-    // 轮询间隔 (ms)
-    pollInterval: 3000,
 
     // 重连间隔 (ms)
     reconnectInterval: 5000,
@@ -52,11 +46,6 @@ const CONFIG = {
 
     getCurrentNode() {
         return NODES[this.currentNodeIndex];
-    },
-
-    getApiUrl() {
-        // 添加时间戳防止缓存
-        return `${this.apiUrl}?t=${Date.now()}`;
     }
 };
 
@@ -94,7 +83,6 @@ const DOM = {
 const state = {
     isStreaming: false,
     player: null,
-    pollTimer: null,
     reconnectTimer: null,
     hasLoggedWaiting: false,
     isManualSwitch: false
@@ -186,14 +174,12 @@ const UI = {
         DOM.pushBitrate.textContent = Utils.formatBitrate(info.pushBitrate);
         DOM.playBitrate.textContent = Utils.formatBitrate(info.playBitrate);
         DOM.streamDuration.textContent = Utils.formatDuration(info.duration);
-        // 已移除推流端 IP 更新
     },
 
     resetStreamInfo() {
         DOM.pushBitrate.textContent = '-';
         DOM.playBitrate.textContent = '-';
         DOM.streamDuration.textContent = '-';
-        // 已移除推流端 IP 重置
     },
 
     updateNodeDisplay() {
@@ -305,61 +291,6 @@ const NodeManager = {
                 CONFIG.currentNodeIndex = index;
             }
         }
-    }
-};
-
-// ==========================================
-// API 模块
-// ==========================================
-const API = {
-    async fetchClients() {
-        try {
-            const response = await fetch(CONFIG.getApiUrl());
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            return await response.json();
-        } catch (error) {
-            throw error;
-        }
-    },
-
-    parseStreamInfo(data) {
-        if (!data || !data.clients) {
-            return { isStreaming: false, viewerCount: 0, streamInfo: {} };
-        }
-
-        const clients = data.clients;
-        let publisher = null;
-        let players = [];
-
-        for (const client of clients) {
-            const url = client.url || '';
-            if (url.includes(CONFIG.streamName)) {
-                if (client.publish) {
-                    publisher = client;
-                } else {
-                    players.push(client);
-                }
-            }
-        }
-
-        const isStreaming = publisher !== null;
-        const viewerCount = players.length;
-
-        let streamInfo = {};
-        if (publisher) {
-            streamInfo = {
-                pushBitrate: publisher.send_bytes_rate ? publisher.send_bytes_rate * 8 : 0,
-                duration: publisher.alive
-                // publisherIP 已移除
-            };
-        }
-
-        if (players.length > 0) {
-            const totalRecvRate = players.reduce((sum, p) => sum + (p.recv_bytes_rate || 0), 0);
-            streamInfo.playBitrate = totalRecvRate * 8 / players.length;
-        }
-
-        return { isStreaming, viewerCount, streamInfo };
     }
 };
 
@@ -508,7 +439,7 @@ const Player = {
 };
 
 // ==========================================
-// WebSocket 管理模块 (实时在线人数)
+// WebSocket 管理模块 (实时在线人数 + 流状态)
 // ==========================================
 const WebSocketManager = {
     // WebSocket 地址 (生产环境请改为 wss://livecdn.277891.xyz/ws)
@@ -516,7 +447,6 @@ const WebSocketManager = {
 
     ws: null,
     reconnectTimer: null,
-    onlineCount: -1,
 
     init() {
         this.connect();
@@ -544,10 +474,11 @@ const WebSocketManager = {
 
             this.ws.onmessage = (event) => {
                 try {
-                    const data = JSON.parse(event.data);
-                    if (data.type === 'count') {
-                        this.onlineCount = data.count;
-                        UI.updateViewerCount(this.onlineCount);
+                    const msg = JSON.parse(event.data);
+
+                    // 处理服务端广播的数据
+                    if (msg.type === 'update' && msg.data) {
+                        this.handleUpdate(msg.data);
                     }
                 } catch (e) {
                     console.warn('WebSocket message error:', e);
@@ -569,6 +500,33 @@ const WebSocketManager = {
         }
     },
 
+    handleUpdate(data) {
+        // 1. 更新在线人数
+        UI.updateViewerCount(data.onlineCount);
+
+        // 2. 更新流状态
+        const wasStreaming = state.isStreaming;
+        state.isStreaming = data.isStreaming;
+
+        UI.updateStreamStatus(data.isStreaming);
+
+        if (data.isStreaming) {
+            UI.updateStreamInfo(data.streamInfo);
+        } else {
+            UI.resetStreamInfo();
+        }
+
+        // 3. 处理推流开始/停止事件
+        if (data.isStreaming && !wasStreaming) {
+            Logger.success('检测到推流开始');
+            Player.start();
+        } else if (!data.isStreaming && wasStreaming) {
+            Logger.warn('推流已停止');
+            Player.destroy();
+            UI.setOverlay(true, '直播已结束');
+        }
+    },
+
     checkConnection() {
         if (!this.ws || this.ws.readyState === WebSocket.CLOSED) {
             this.connect();
@@ -587,75 +545,6 @@ const WebSocketManager = {
         if (this.reconnectTimer) {
             clearTimeout(this.reconnectTimer);
             this.reconnectTimer = null;
-        }
-    }
-};
-
-// ==========================================
-// 应用主模块
-// ==========================================
-const App = {
-    init() {
-        // 加载保存的节点选择
-        NodeManager.loadSavedNode();
-
-        // 初始化 WebSocket
-        WebSocketManager.init();
-
-        Logger.success('SRS 直播播放器启动');
-        const node = CONFIG.getCurrentNode();
-        Logger.info(`当前节点: ${node.name}`);
-        Logger.info(`视频源: ${node.streamUrl}`);
-
-        UI.setOverlay(true, '等待直播开始...');
-        UI.updateStreamStatus(false);
-        UI.updateViewerCount(0);
-        UI.resetStreamInfo();
-        UI.initNodeSelector();
-
-        this.startPolling();
-    },
-
-    startPolling() {
-        this.poll();
-        state.pollTimer = setInterval(() => this.poll(), CONFIG.pollInterval);
-    },
-
-    async poll() {
-        try {
-            const data = await API.fetchClients();
-            this.handleStreamInfo(API.parseStreamInfo(data));
-        } catch (error) {
-            Logger.warn(`API 请求失败: ${error.message}`);
-        }
-    },
-
-    handleStreamInfo(info) {
-        const wasStreaming = state.isStreaming;
-        state.isStreaming = info.isStreaming;
-
-        UI.updateStreamStatus(info.isStreaming);
-
-        // 如果 WebSocket 可用，使用 WebSocket 的统计；否则使用 SRS 的统计
-        if (WebSocketManager.onlineCount >= 0) {
-            UI.updateViewerCount(WebSocketManager.onlineCount);
-        } else {
-            UI.updateViewerCount(info.viewerCount);
-        }
-
-        if (info.isStreaming) {
-            UI.updateStreamInfo(info.streamInfo);
-        } else {
-            UI.resetStreamInfo();
-        }
-
-        if (info.isStreaming && !wasStreaming) {
-            Logger.success('检测到推流开始');
-            Player.start();
-        } else if (!info.isStreaming && wasStreaming) {
-            Logger.warn('推流已停止');
-            Player.destroy();
-            UI.setOverlay(true, '直播已结束');
         }
     }
 };
@@ -740,6 +629,30 @@ const ThemeManager = {
         if (themeIcon) {
             themeIcon.textContent = theme === 'light' ? '☀️' : '🌙';
         }
+    }
+};
+
+// ==========================================
+// 应用主模块
+// ==========================================
+const App = {
+    init() {
+        // 加载保存的节点选择
+        NodeManager.loadSavedNode();
+
+        // 初始化 WebSocket
+        WebSocketManager.init();
+
+        Logger.success('SRS 直播播放器启动');
+        const node = CONFIG.getCurrentNode();
+        Logger.info(`当前节点: ${node.name}`);
+        Logger.info(`视频源: ${node.streamUrl}`);
+
+        UI.setOverlay(true, '等待直播开始...');
+        UI.updateStreamStatus(false);
+        UI.updateViewerCount(0);
+        UI.resetStreamInfo();
+        UI.initNodeSelector();
     }
 };
 
