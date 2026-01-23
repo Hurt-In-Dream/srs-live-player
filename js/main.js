@@ -450,12 +450,100 @@ const Player = {
 };
 
 // ==========================================
+// 心跳管理模块 (Cloudflare Worker)
+// ==========================================
+const HeartbeatManager = {
+    // 【重要】部署 Worker 后，将此 URL 替换为你自己的 Worker URL
+    // 例如: 'https://srs-viewer-counter.your-name.workers.dev'
+    WORKER_URL: 'https://count.277891.xyz',
+
+    HEARTBEAT_INTERVAL: 10000, // 10秒发送一次
+    clientId: null,
+    timer: null,
+    onlineCount: -1, // -1 表示未启用或获取失败
+
+    init() {
+        // 生成或读取唯一 Client ID
+        let id = localStorage.getItem('srs-client-id');
+        if (!id) {
+            id = 'client-' + Math.random().toString(36).substr(2, 9) + '-' + Date.now();
+            localStorage.setItem('srs-client-id', id);
+        }
+        this.clientId = id;
+
+        // 如果配置了 URL，立即启动
+        if (this.isValidUrl()) {
+            this.start();
+        }
+    },
+
+    isValidUrl() {
+        return this.WORKER_URL && this.WORKER_URL.startsWith('http');
+    },
+
+    start() {
+        this.stop();
+        this.sendHeartbeat();
+        this.timer = setInterval(() => this.sendHeartbeat(), this.HEARTBEAT_INTERVAL);
+
+        // 页面关闭时发送离开请求
+        window.addEventListener('beforeunload', () => this.leave());
+    },
+
+    stop() {
+        if (this.timer) {
+            clearInterval(this.timer);
+            this.timer = null;
+        }
+        this.leave();
+    },
+
+    async sendHeartbeat() {
+        if (!this.isValidUrl()) return;
+
+        try {
+            const response = await fetch(`${this.WORKER_URL}/heartbeat`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    clientId: this.clientId,
+                    room: CONFIG.streamName
+                })
+            });
+            const data = await response.json();
+            if (data.success) {
+                this.onlineCount = data.count;
+                // 立即更新 UI
+                UI.updateViewerCount(this.onlineCount);
+            }
+        } catch (e) {
+            console.warn('Heartbeat failed:', e);
+        }
+    },
+
+    leave() {
+        if (!this.isValidUrl()) return;
+
+        const data = JSON.stringify({
+            clientId: this.clientId,
+            room: CONFIG.streamName
+        });
+        // 使用 sendBeacon 保证页面卸载时能发出请求
+        const blob = new Blob([data], { type: 'application/json' });
+        navigator.sendBeacon(`${this.WORKER_URL}/leave`, blob);
+    }
+};
+
+// ==========================================
 // 应用主模块
 // ==========================================
 const App = {
     init() {
         // 加载保存的节点选择
         NodeManager.loadSavedNode();
+
+        // 初始化心跳管理
+        HeartbeatManager.init();
 
         Logger.success('SRS 直播播放器启动');
         const node = CONFIG.getCurrentNode();
@@ -490,7 +578,13 @@ const App = {
         state.isStreaming = info.isStreaming;
 
         UI.updateStreamStatus(info.isStreaming);
-        UI.updateViewerCount(info.viewerCount);
+
+        // 如果心跳服务可用，使用心跳服务的统计；否则使用 SRS 的统计
+        if (HeartbeatManager.onlineCount >= 0) {
+            UI.updateViewerCount(HeartbeatManager.onlineCount);
+        } else {
+            UI.updateViewerCount(info.viewerCount);
+        }
 
         if (info.isStreaming) {
             UI.updateStreamInfo(info.streamInfo);
