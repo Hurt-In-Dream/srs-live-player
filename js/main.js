@@ -25,44 +25,46 @@ const NODES = [
 // 配置项
 // ==========================================
 const CONFIG = {
-    // API 固定使用 EdgeOne
+    // API 地址固定使用 EdgeOne CDN
     apiUrl: 'https://livecdn.277891.xyz/api/v1/clients/',
-    // 当前节点索引
-    currentNodeIndex: 0,
-    // 目标流名称
+
+    // 直播流名称
     streamName: 'livestream',
-    // API 轮询间隔 (ms)
+
+    // 轮询间隔 (ms)
     pollInterval: 3000,
-    // 自动重连间隔 (ms)
+
+    // 重连间隔 (ms)
     reconnectInterval: 5000,
-    // 最大日志条数
-    maxLogEntries: 100,
-    // 节点切换阈值（连续失败次数）
-    nodeSwitchThreshold: 3,
-    // 当前节点连续失败次数
+
+    // 当前选中的节点索引
+    currentNodeIndex: 0,
+
+    // 节点故障计数
     nodeFailCount: 0,
+
+    // 自动切换阈值（连续失败次数）
+    nodeSwitchThreshold: 3,
+
+    getStreamUrl() {
+        return NODES[this.currentNodeIndex].streamUrl;
+    },
 
     getCurrentNode() {
         return NODES[this.currentNodeIndex];
     },
 
-    getStreamUrl() {
-        return this.getCurrentNode().streamUrl;
-    },
-
     getApiUrl() {
-        return this.apiUrl;
+        // 添加时间戳防止缓存
+        return `${this.apiUrl}?t=${Date.now()}`;
     }
 };
 
 // ==========================================
-// DOM 元素缓存
+// DOM 元素引用
 // ==========================================
 const DOM = {
     videoPlayer: document.getElementById('videoPlayer'),
-    videoContainer: document.getElementById('videoContainer'),
-    videoOverlay: document.getElementById('videoOverlay'),
-    overlayText: document.getElementById('overlayText'),
     statusIndicator: document.getElementById('statusIndicator'),
     statusText: document.getElementById('statusText'),
     viewerCount: document.getElementById('viewerCount'),
@@ -71,22 +73,29 @@ const DOM = {
     pushBitrate: document.getElementById('pushBitrate'),
     playBitrate: document.getElementById('playBitrate'),
     streamDuration: document.getElementById('streamDuration'),
-    publisherIP: document.getElementById('publisherIP'),
     logContent: document.getElementById('logContent'),
-    logContainer: document.getElementById('logContainer'),
+    videoOverlay: document.getElementById('videoOverlay'),
+    overlayText: document.getElementById('overlayText'),
     nodeSelector: document.getElementById('nodeSelector'),
-    currentNodeName: document.getElementById('currentNodeName')
+    currentNodeName: document.getElementById('currentNodeName'),
+    theaterModeBtn: document.getElementById('theaterModeBtn'),
+    fullscreenBtn: document.getElementById('fullscreenBtn'),
+    appContainer: document.getElementById('appContainer'),
+    videoSection: document.getElementById('videoSection'),
+    videoContainer: document.getElementById('videoContainer'),
+    videoWrapper: document.querySelector('.video-wrapper'),
+    dataPanel: document.getElementById('dataPanel'),
+    statusBar: document.getElementById('statusBar')
 };
 
 // ==========================================
 // 状态管理
 // ==========================================
-let state = {
-    player: null,
+const state = {
     isStreaming: false,
+    player: null,
     pollTimer: null,
     reconnectTimer: null,
-    lastApiData: null,
     hasLoggedWaiting: false,
     isManualSwitch: false
 };
@@ -96,44 +105,40 @@ let state = {
 // ==========================================
 const Logger = {
     log(message, type = 'info') {
-        const time = new Date().toLocaleTimeString('zh-CN', { hour12: false });
-        const entry = document.createElement('div');
-        entry.className = 'log-entry';
-        entry.innerHTML = `<span class="log-time">[${time}]</span><span class="log-msg ${type}">${message}</span>`;
+        const now = new Date().toLocaleTimeString();
+        const el = document.createElement('div');
+        el.className = `log-entry log-${type}`;
+        el.innerHTML = `<span class="log-time">[${now}]</span> ${message}`;
 
-        DOM.logContent.appendChild(entry);
+        DOM.logContent.appendChild(el);
+        DOM.logContent.scrollTop = DOM.logContent.scrollHeight;
 
-        while (DOM.logContent.children.length > CONFIG.maxLogEntries) {
+        // 限制日志数量
+        if (DOM.logContent.children.length > 100) {
             DOM.logContent.removeChild(DOM.logContent.firstChild);
         }
-
-        DOM.logContainer.scrollTop = DOM.logContainer.scrollHeight;
     },
-
     info(msg) { this.log(msg, 'info'); },
     success(msg) { this.log(msg, 'success'); },
-    error(msg) { this.log(msg, 'error'); },
-    warn(msg) { this.log(msg, 'warn'); }
+    warn(msg) { this.log(msg, 'warn'); },
+    error(msg) { this.log(msg, 'error'); }
 };
 
 // ==========================================
 // 工具函数
 // ==========================================
 const Utils = {
-    formatBitrate(bps) {
-        if (!bps || bps <= 0) return '-';
-        const kbps = bps / 1000;
-        if (kbps < 1000) return `${kbps.toFixed(0)} Kbps`;
-        return `${(kbps / 1000).toFixed(2)} Mbps`;
+    formatBitrate(bitrate) {
+        if (!bitrate) return '0 Kbps';
+        return (bitrate / 1000).toFixed(0) + ' Kbps';
     },
 
     formatDuration(seconds) {
-        if (!seconds || seconds <= 0) return '-';
+        if (!seconds) return '00:00:00';
         const h = Math.floor(seconds / 3600);
         const m = Math.floor((seconds % 3600) / 60);
         const s = Math.floor(seconds % 60);
-        if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-        return `${m}:${String(s).padStart(2, '0')}`;
+        return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     }
 };
 
@@ -142,24 +147,17 @@ const Utils = {
 // ==========================================
 const UI = {
     setOverlay(show, text = '') {
-        if (show) {
-            DOM.videoOverlay.classList.remove('hidden');
-            if (text) DOM.overlayText.textContent = text;
-        } else {
-            DOM.videoOverlay.classList.add('hidden');
-        }
+        DOM.videoOverlay.style.display = show ? 'flex' : 'none';
+        if (text) DOM.overlayText.textContent = text;
     },
 
-    updateStreamStatus(isStreaming) {
+    updateStreamStatus(isOnline) {
         const indicator = DOM.statusIndicator;
         const text = DOM.statusText;
         const pushStatus = DOM.pushStatus;
 
-        indicator.classList.remove('online', 'offline');
-        pushStatus.classList.remove('online', 'offline');
-
-        if (isStreaming) {
-            indicator.classList.add('online');
+        if (isOnline) {
+            indicator.classList.remove('offline');
             text.textContent = '直播中';
             pushStatus.textContent = '在线';
             pushStatus.classList.add('online');
@@ -180,14 +178,14 @@ const UI = {
         DOM.pushBitrate.textContent = Utils.formatBitrate(info.pushBitrate);
         DOM.playBitrate.textContent = Utils.formatBitrate(info.playBitrate);
         DOM.streamDuration.textContent = Utils.formatDuration(info.duration);
-        DOM.publisherIP.textContent = info.publisherIP || '-';
+        // 已移除推流端 IP 更新
     },
 
     resetStreamInfo() {
         DOM.pushBitrate.textContent = '-';
         DOM.playBitrate.textContent = '-';
         DOM.streamDuration.textContent = '-';
-        DOM.publisherIP.textContent = '-';
+        // 已移除推流端 IP 重置
     },
 
     updateNodeDisplay() {
@@ -343,8 +341,8 @@ const API = {
         if (publisher) {
             streamInfo = {
                 pushBitrate: publisher.send_bytes_rate ? publisher.send_bytes_rate * 8 : 0,
-                duration: publisher.alive,
-                publisherIP: publisher.ip
+                duration: publisher.alive
+                // publisherIP 已移除
             };
         }
 
@@ -365,10 +363,43 @@ const Player = {
         this.destroy();
         const node = CONFIG.getCurrentNode();
 
-        // 1. 优先尝试使用 mpegts.js 播放 FLV (低延迟)
-        if (mpegts.isSupported()) {
+        // 1. 优先尝试原生播放 HLS (兼容性最好，支持 CDN 缓存)
+        if (DOM.videoPlayer.canPlayType('application/vnd.apple.mpegurl')) {
+            const hlsUrl = node.hlsUrl;
+            Logger.info(`使用 HLS 播放: ${hlsUrl}`);
+
+            DOM.videoPlayer.src = hlsUrl;
+            DOM.videoPlayer.load();
+
+            // HLS 错误处理
+            DOM.videoPlayer.onerror = () => {
+                Logger.error('HLS 播放失败');
+                if (state.isStreaming) {
+                    NodeManager.onConnectionFail();
+                    this.scheduleReconnect();
+                }
+            };
+
+            DOM.videoPlayer.play().catch(e => {
+                Logger.warn('自动播放被阻止，请手动点击播放');
+                UI.setOverlay(true, '点击播放');
+                // 添加点击事件以触发播放
+                const playHandler = () => {
+                    DOM.videoPlayer.play();
+                    DOM.videoPlayer.removeEventListener('click', playHandler);
+                    const overlay = document.getElementById('videoOverlay');
+                    if (overlay) overlay.onclick = null;
+                };
+
+                DOM.videoPlayer.addEventListener('click', playHandler);
+                const overlay = document.getElementById('videoOverlay');
+                if (overlay) overlay.onclick = playHandler;
+            });
+
+            // 2. 如果不支持 HLS (如 PC Chrome)，使用 mpegts.js 播放 FLV
+        } else if (mpegts.isSupported()) {
             const streamUrl = node.streamUrl;
-            Logger.info(`正在连接 [${node.name}]: ${streamUrl}`);
+            Logger.info(`浏览器不支持原生 HLS，降级使用 FLV: ${streamUrl}`);
 
             state.player = mpegts.createPlayer({
                 type: 'flv',
@@ -409,50 +440,11 @@ const Player = {
 
                 DOM.videoPlayer.addEventListener('click', playHandler);
                 const overlay = document.getElementById('videoOverlay');
-                if (overlay) {
-                    overlay.onclick = playHandler;
-                }
-            });
-
-            // 2. 如果不支持 mpegts.js (如 iOS Safari)，尝试原生播放 HLS
-        } else if (DOM.videoPlayer.canPlayType('application/vnd.apple.mpegurl')) {
-            const hlsUrl = node.hlsUrl;
-            Logger.info(`检测到 iOS/Safari，使用 HLS 播放: ${hlsUrl}`);
-
-            DOM.videoPlayer.src = hlsUrl;
-            DOM.videoPlayer.load();
-
-            // HLS 错误处理
-            DOM.videoPlayer.onerror = () => {
-                Logger.error('HLS 播放失败');
-                if (state.isStreaming) {
-                    NodeManager.onConnectionFail();
-                    this.scheduleReconnect();
-                }
-            };
-
-            DOM.videoPlayer.play().catch(e => {
-                Logger.warn('自动播放被阻止，请手动点击播放');
-                UI.setOverlay(true, '点击播放');
-                // 修复：添加点击事件以触发播放
-                const playHandler = () => {
-                    DOM.videoPlayer.play();
-                    DOM.videoPlayer.removeEventListener('click', playHandler);
-                    // 同时移除遮罩层的点击事件
-                    const overlay = document.getElementById('videoOverlay');
-                    if (overlay) overlay.onclick = null;
-                };
-
-                DOM.videoPlayer.addEventListener('click', playHandler);
-                // 也要给遮罩层绑定点击事件，因为遮罩层挡住了 video
-                const overlay = document.getElementById('videoOverlay');
-                if (overlay) {
-                    overlay.onclick = playHandler;
-                }
+                if (overlay) overlay.onclick = playHandler;
             });
 
         } else {
-            Logger.error('您的浏览器不支持 FLV 或 HLS 播放');
+            Logger.error('您的浏览器不支持 HLS 或 FLV 播放');
             UI.setOverlay(true, '浏览器不支持此播放器');
             return;
         }
@@ -662,129 +654,91 @@ const App = {
 };
 
 // ==========================================
-// 启动
-// ==========================================
-document.addEventListener('DOMContentLoaded', () => {
-    App.init();
-    ScreenMode.init();
-    ThemeManager.init();
-});
-
-// ==========================================
-// 屏幕模式控制
+// 屏幕模式模块 (网页全屏/真全屏)
 // ==========================================
 const ScreenMode = {
-    isTheaterMode: false,
-
     init() {
-        const theaterBtn = document.getElementById('theaterModeBtn');
-        const fullscreenBtn = document.getElementById('fullscreenBtn');
-
-        if (theaterBtn) {
-            theaterBtn.addEventListener('click', () => this.toggleTheaterMode());
+        if (DOM.theaterModeBtn) {
+            DOM.theaterModeBtn.addEventListener('click', () => this.toggleTheaterMode());
+        }
+        if (DOM.fullscreenBtn) {
+            DOM.fullscreenBtn.addEventListener('click', () => this.toggleFullscreen());
         }
 
-        if (fullscreenBtn) {
-            fullscreenBtn.addEventListener('click', () => this.toggleFullscreen());
-        }
-
-        document.addEventListener('keydown', (e) => {
-            if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-
-            switch (e.key.toLowerCase()) {
-                case 't':
-                    this.toggleTheaterMode();
-                    break;
-                case 'f':
-                    this.toggleFullscreen();
-                    break;
-                case 'escape':
-                    if (this.isTheaterMode) {
-                        this.toggleTheaterMode();
-                    }
-                    break;
+        // 监听全屏变化
+        document.addEventListener('fullscreenchange', () => {
+            if (!document.fullscreenElement) {
+                // 退出全屏时，恢复之前的状态
             }
         });
 
-        document.addEventListener('fullscreenchange', () => this.onFullscreenChange());
+        // 键盘快捷键
+        document.addEventListener('keydown', (e) => {
+            if (e.key.toLowerCase() === 't') {
+                this.toggleTheaterMode();
+            } else if (e.key.toLowerCase() === 'f') {
+                this.toggleFullscreen();
+            } else if (e.key === 'Escape') {
+                if (document.body.classList.contains('theater-mode')) {
+                    this.toggleTheaterMode();
+                }
+            }
+        });
     },
 
     toggleTheaterMode() {
-        this.isTheaterMode = !this.isTheaterMode;
-        document.body.classList.toggle('theater-mode', this.isTheaterMode);
-
-        const theaterBtn = document.getElementById('theaterModeBtn');
-        const theaterBtnText = document.getElementById('theaterBtnText');
-
-        if (theaterBtn && theaterBtnText) {
-            theaterBtn.classList.toggle('active', this.isTheaterMode);
-            theaterBtnText.textContent = this.isTheaterMode ? '✕ 退出' : '⛶ 网页全屏';
+        document.body.classList.toggle('theater-mode');
+        const isTheater = document.body.classList.contains('theater-mode');
+        const btnText = document.getElementById('theaterBtnText');
+        if (btnText) {
+            btnText.textContent = isTheater ? '⛶ 退出网页全屏' : '⛶ 网页全屏';
         }
-
-        Logger.info(this.isTheaterMode ? '进入网页全屏' : '退出网页全屏');
     },
 
     toggleFullscreen() {
-        const container = document.getElementById('videoContainer');
-
         if (!document.fullscreenElement) {
-            container.requestFullscreen().catch(err => {
-                Logger.error(`全屏失败: ${err.message}`);
+            DOM.videoWrapper.requestFullscreen().catch(err => {
+                Logger.error(`无法进入全屏: ${err.message}`);
             });
         } else {
             document.exitFullscreen();
         }
-    },
-
-    onFullscreenChange() {
-        if (document.fullscreenElement) {
-            Logger.info('进入全屏模式');
-        } else {
-            Logger.info('退出全屏模式');
-        }
     }
 };
 
 // ==========================================
-// 主题管理
+// 主题管理模块
 // ==========================================
 const ThemeManager = {
-    currentTheme: 'dark',
-
     init() {
-        const savedTheme = localStorage.getItem('srs-player-theme');
-        if (savedTheme) {
-            this.currentTheme = savedTheme;
-        }
-
-        this.applyTheme();
-
         const toggleBtn = document.getElementById('themeToggle');
-        if (toggleBtn) {
-            toggleBtn.addEventListener('click', () => this.toggle());
-        }
+        const themeIcon = document.getElementById('themeIcon');
+
+        // 读取保存的主题
+        const savedTheme = localStorage.getItem('srs-player-theme') || 'dark';
+        this.setTheme(savedTheme);
+
+        toggleBtn.addEventListener('click', () => {
+            const currentTheme = document.documentElement.getAttribute('data-theme');
+            const newTheme = currentTheme === 'light' ? 'dark' : 'light';
+            this.setTheme(newTheme);
+        });
     },
 
-    applyTheme() {
-        if (this.currentTheme === 'light') {
-            document.body.setAttribute('data-theme', 'light');
-        } else {
-            document.body.removeAttribute('data-theme');
-        }
-        this.updateIcon();
-    },
+    setTheme(theme) {
+        document.documentElement.setAttribute('data-theme', theme);
+        localStorage.setItem('srs-player-theme', theme);
 
-    updateIcon() {
-        const icon = document.getElementById('themeIcon');
-        if (icon) {
-            icon.textContent = this.currentTheme === 'dark' ? '🌙' : '☀️';
+        const themeIcon = document.getElementById('themeIcon');
+        if (themeIcon) {
+            themeIcon.textContent = theme === 'light' ? '☀️' : '🌙';
         }
-    },
-
-    toggle() {
-        this.currentTheme = this.currentTheme === 'dark' ? 'light' : 'dark';
-        localStorage.setItem('srs-player-theme', this.currentTheme);
-        this.applyTheme();
-        Logger.info(`切换到${this.currentTheme === 'dark' ? '深色' : '浅色'}主题`);
     }
 };
+
+// 启动应用
+document.addEventListener('DOMContentLoaded', () => {
+    ScreenMode.init();
+    ThemeManager.init();
+    App.init();
+});
