@@ -53,28 +53,26 @@ const CONFIG = {
 // DOM 元素引用
 // ==========================================
 const DOM = {
-    videoPlayer: document.getElementById('videoPlayer'),
-    statusIndicator: document.getElementById('statusIndicator'),
-    statusText: document.getElementById('statusText'),
-    viewerCount: document.getElementById('viewerCount'),
-    pushStatus: document.getElementById('pushStatus'),
-    onlineViewers: document.getElementById('onlineViewers'),
-    pushBitrate: document.getElementById('pushBitrate'),
-    playBitrate: document.getElementById('playBitrate'),
-    streamDuration: document.getElementById('streamDuration'),
-    logContent: document.getElementById('logContent'),
-    videoOverlay: document.getElementById('videoOverlay'),
-    overlayText: document.getElementById('overlayText'),
-    nodeSelector: document.getElementById('nodeSelector'),
-    currentNodeName: document.getElementById('currentNodeName'),
-    theaterModeBtn: document.getElementById('theaterModeBtn'),
-    fullscreenBtn: document.getElementById('fullscreenBtn'),
-    appContainer: document.getElementById('appContainer'),
-    videoSection: document.getElementById('videoSection'),
-    videoContainer: document.getElementById('videoContainer'),
-    videoWrapper: document.querySelector('.video-wrapper'),
-    dataPanel: document.getElementById('dataPanel'),
-    statusBar: document.getElementById('statusBar')
+    get videoPlayer() { return document.getElementById('videoPlayer'); },
+    get statusIndicator() { return document.getElementById('statusIndicator'); },
+    get statusText() { return document.getElementById('statusText'); },
+    get viewerCount() { return document.getElementById('viewerCount'); },
+    get pushStatus() { return document.getElementById('pushStatus'); },
+    get onlineViewers() { return document.getElementById('onlineViewers'); },
+    get streamDuration() { return document.getElementById('streamDuration'); },
+    get logContent() { return document.getElementById('logContent'); },
+    get videoOverlay() { return document.getElementById('videoOverlay'); },
+    get overlayText() { return document.getElementById('overlayText'); },
+    get nodeSelector() { return document.getElementById('nodeSelector'); },
+    get currentNodeName() { return document.getElementById('currentNodeName'); },
+    get theaterModeBtn() { return document.getElementById('theaterModeBtn'); },
+    get fullscreenBtn() { return document.getElementById('fullscreenBtn'); },
+    get appContainer() { return document.getElementById('appContainer'); },
+    get videoSection() { return document.getElementById('videoSection'); },
+    get videoContainer() { return document.getElementById('videoContainer'); },
+    get videoWrapper() { return document.querySelector('.video-wrapper'); },
+    get dataPanel() { return document.getElementById('dataPanel'); },
+    get statusBar() { return document.getElementById('statusBar'); }
 };
 
 // ==========================================
