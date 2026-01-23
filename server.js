@@ -92,10 +92,10 @@ async function pollSRS() {
             if (publisher) {
                 currentStreamInfo.isStreaming = true;
 
-                // 获取推流码率 (优先使用 kbps 字段，如果没有则用 recv_bytes_rate 计算)
+                // 获取推流码率 (优先使用 kbps.recv_30s)
                 let pushBitrate = 0;
-                if (publisher.kbps) {
-                    pushBitrate = publisher.kbps * 1000;
+                if (publisher.kbps && publisher.kbps.recv_30s) {
+                    pushBitrate = publisher.kbps.recv_30s * 1000;
                 } else if (publisher.recv_bytes_rate) {
                     pushBitrate = publisher.recv_bytes_rate * 8;
                 }
@@ -106,12 +106,33 @@ async function pollSRS() {
                 };
 
                 // 计算播放码率
-                // 如果有 FLV 客户端，计算平均码率
+                // 优先使用 kbps.send_30s
                 if (players.length > 0) {
-                    const totalRecvRate = players.reduce((sum, p) => sum + (p.recv_bytes_rate || 0), 0);
-                    currentStreamInfo.streamInfo.playBitrate = totalRecvRate * 8 / players.length;
+                    let totalBitrate = 0;
+                    let validPlayers = 0;
+
+                    players.forEach(p => {
+                        let bitrate = 0;
+                        if (p.kbps && p.kbps.send_30s) {
+                            bitrate = p.kbps.send_30s * 1000;
+                        } else if (p.send_bytes_rate) {
+                            bitrate = p.send_bytes_rate * 8;
+                        }
+
+                        if (bitrate > 0) {
+                            totalBitrate += bitrate;
+                            validPlayers++;
+                        }
+                    });
+
+                    if (validPlayers > 0) {
+                        currentStreamInfo.streamInfo.playBitrate = totalBitrate / validPlayers;
+                    } else {
+                        // 如果所有播放端都没有码率数据 (罕见)，回退到推流码率
+                        currentStreamInfo.streamInfo.playBitrate = pushBitrate;
+                    }
                 } else {
-                    // 如果没有 FLV 客户端 (说明全是 HLS)，则播放码率 ≈ 推流码率
+                    // 如果没有播放端 (说明全是 HLS 且 SRS 没统计到)，回退到推流码率
                     currentStreamInfo.streamInfo.playBitrate = pushBitrate;
                 }
             } else {
