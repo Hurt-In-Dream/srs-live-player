@@ -1,10 +1,10 @@
 ﻿/* ========================================
-   SRS 鐩存挱鎾斁鍣ㄦ牱寮忚〃
-   璁捐鍘熷垯锛氭棤鍦嗚銆佹棤娓愬彉銆佹棤鏌斿拰闃村奖
-   浣跨敤闇為箿鏂囨シ瀛椾綋
+   SRS 直播播放器样式表
+   设计原则：无圆角、无渐变、无柔和阴影
+   使用霞鹜文楷字体
 ======================================== */
 
-/* CSS 鍙橀噺 */
+/* CSS 变量 */
 :root {
     --font-family: 'LXGW WenKai', system-ui, sans-serif;
     --bg-primary: #0a0a0a;
@@ -34,7 +34,7 @@
     --text-muted: #737373;
 }
 
-/* 閲嶇疆鏍峰紡 */
+/* 重置样式 */
 *,
 *::before,
 *::after {
@@ -51,9 +51,49 @@ body {
     font-family: var(--font-family);
     font-size: 14px;
     line-height: 1.5;
+    position: relative;
+    overflow-x: hidden;
 }
 
-/* 涓诲鍣?*/
+/* 背景图片层 */
+body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    background-image: url('https://pic.wzkws116.xyz/pic?img=ua');
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    filter: blur(20px);
+    opacity: 0.8;
+}
+
+/* 渐变遮罩层 */
+body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    /* 默认深色模式遮罩 */
+    background: linear-gradient(to bottom, 
+        rgba(10, 10, 10, 0.85) 0%, 
+        rgba(10, 10, 10, 0.75) 50%, 
+        rgba(10, 10, 10, 0.95) 100%
+    );
+    backdrop-filter: blur(10px);
+}
+
+/* 浅色模式遮罩 */
+[data-theme="light"] body::after {
+    background: linear-gradient(to bottom, 
+        rgba(245, 245, 245, 0.85) 0%, 
+        rgba(245, 245, 245, 0.65) 50%, 
+        rgba(245, 245, 245, 0.95) 100%
+    );
+}
+
+/* 主容器 */
 .app-container {
     display: flex;
     flex-direction: column;
@@ -64,7 +104,7 @@ body {
 }
 
 /* ========================================
-   椤堕儴鐘舵€佹爮
+   顶部状态栏
 ======================================== */
 .status-bar {
     display: flex;
@@ -130,7 +170,7 @@ body {
 }
 
 /* ========================================
-   瑙嗛鍖哄煙
+   视频区域
 ======================================== */
 .video-section {
     flex: 1;
@@ -194,7 +234,7 @@ body {
 }
 
 /* ========================================
-   瑙嗛搴曢儴宸ュ叿鏍?
+   视频底部工具栏
 ======================================== */
 .video-toolbar {
     display: flex;
@@ -236,18 +276,15 @@ body {
 }
 
 .toolbar-btn:hover {
-    
     color: var(--text-primary);
 }
 
 .toolbar-btn.active {
-    
-    
     color: var(--text-primary);
 }
 
 /* ========================================
-   搴曢儴鏁版嵁闈㈡澘
+   底部数据面板
 ======================================== */
 .data-panel {
     display: grid;
@@ -273,7 +310,7 @@ body {
     border-bottom: 1px solid var(--border-color);
 }
 
-/* 缁熻缃戞牸 */
+/* 统计网格 */
 .stats-grid {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
@@ -311,7 +348,7 @@ body {
     color: var(--status-offline);
 }
 
-/* 鏃ュ織鍖哄煙 */
+/* 日志区域 */
 .log-section {
     display: flex;
     flex-direction: column;
@@ -367,7 +404,7 @@ body {
     color: var(--status-loading);
 }
 
-/* 婊氬姩鏉℃牱寮?*/
+/* 滚动条样式 */
 .log-container::-webkit-scrollbar {
     width: 6px;
 }
@@ -385,7 +422,7 @@ body {
 }
 
 /* ========================================
-   鍝嶅簲寮忚璁?
+   响应式设计
 ======================================== */
 @media (max-width: 768px) {
     .app-container {
@@ -427,7 +464,7 @@ body {
 }
 
 /* ========================================
-   缃戦〉鍏ㄥ睆妯″紡 (Theater Mode)
+   网页全屏模式 (Theater Mode)
 ======================================== */
 body.theater-mode {
     overflow: hidden;
