@@ -399,10 +399,19 @@ const Player = {
             state.player.play().catch(e => {
                 Logger.warn('自动播放被阻止，请手动点击播放');
                 UI.setOverlay(true, '点击播放');
-                DOM.videoPlayer.onclick = () => {
+
+                const playHandler = () => {
                     state.player.play();
-                    DOM.videoPlayer.onclick = null;
+                    DOM.videoPlayer.removeEventListener('click', playHandler);
+                    const overlay = document.getElementById('videoOverlay');
+                    if (overlay) overlay.onclick = null;
                 };
+
+                DOM.videoPlayer.addEventListener('click', playHandler);
+                const overlay = document.getElementById('videoOverlay');
+                if (overlay) {
+                    overlay.onclick = playHandler;
+                }
             });
 
             // 2. 如果不支持 mpegts.js (如 iOS Safari)，尝试原生播放 HLS
@@ -425,6 +434,21 @@ const Player = {
             DOM.videoPlayer.play().catch(e => {
                 Logger.warn('自动播放被阻止，请手动点击播放');
                 UI.setOverlay(true, '点击播放');
+                // 修复：添加点击事件以触发播放
+                const playHandler = () => {
+                    DOM.videoPlayer.play();
+                    DOM.videoPlayer.removeEventListener('click', playHandler);
+                    // 同时移除遮罩层的点击事件
+                    const overlay = document.getElementById('videoOverlay');
+                    if (overlay) overlay.onclick = null;
+                };
+
+                DOM.videoPlayer.addEventListener('click', playHandler);
+                // 也要给遮罩层绑定点击事件，因为遮罩层挡住了 video
+                const overlay = document.getElementById('videoOverlay');
+                if (overlay) {
+                    overlay.onclick = playHandler;
+                }
             });
 
         } else {
