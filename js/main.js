@@ -8,16 +8,16 @@
 // ==========================================
 const NODES = [
     {
+        id: 'esa',
+        name: 'ESA 加速 (默认)',
+        streamUrl: 'https://liveesa.277891.xyz/live/livestream.flv',
+        hlsUrl: 'https://liveesa.277891.xyz/live/livestream.m3u8'
+    },
+    {
         id: 'edgeone',
         name: 'EdgeOne 加速',
         streamUrl: 'https://livecdn.277891.xyz/live/livestream.flv',
         hlsUrl: 'https://livecdn.277891.xyz/live/livestream.m3u8'
-    },
-    {
-        id: 'origin',
-        name: '源站直连',
-        streamUrl: 'https://live.277891.xyz:8088/live/livestream.flv',
-        hlsUrl: 'https://live.277891.xyz:8088/live/livestream.m3u8'
     }
 ];
 
