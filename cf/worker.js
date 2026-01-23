@@ -5,8 +5,8 @@
 
 // 配置
 const CONFIG = {
-    // 心跳过期时间（秒）- 超过这个时间没有心跳就认为用户离线
-    HEARTBEAT_EXPIRE: 30,
+    // 心跳过期时间（秒）- Cloudflare KV 要求至少 60 秒
+    HEARTBEAT_EXPIRE: 60,
     // 允许的来源域名（CORS）
     ALLOWED_ORIGINS: ['*'], // 生产环境建议改为你的域名
 };
@@ -122,7 +122,7 @@ async function getOnlineCount(env, room) {
 async function cleanupExpiredHeartbeats(env) {
     const list = await env.VIEWER_KV.list({ prefix: 'heartbeat:' });
     const now = Math.floor(Date.now() / 1000);
-    
+
     for (const key of list.keys) {
         const value = await env.VIEWER_KV.get(key.name, 'json');
         if (value && now - value.lastSeen > CONFIG.HEARTBEAT_EXPIRE) {
